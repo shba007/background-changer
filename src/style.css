@@ -1,0 +1,102 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-canvas: var(--mf-canvas);
+  --color-canvas-deep: var(--mf-canvas-deep);
+  --color-surface: var(--mf-surface);
+  --color-surface-elevated: var(--mf-surface-elevated);
+  --color-border-subtle: var(--mf-border-subtle);
+  --color-border-strong: var(--mf-border-strong);
+  --color-text-primary: var(--mf-text-primary);
+  --color-text-secondary: var(--mf-text-secondary);
+  --color-text-muted: var(--mf-text-muted);
+  --color-accent: var(--mf-accent);
+  --color-accent-ink: var(--mf-accent-ink);
+  --color-brand-blue: var(--mf-brand-blue);
+  --color-brand-blue-soft: var(--mf-brand-blue-soft);
+  --color-success: #16a34a;
+  --color-danger: #ef4444;
+  --font-display: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --mf-canvas: #f3f3f1;
+  --mf-canvas-deep: #e8e8e4;
+  --mf-surface: #ffffff;
+  --mf-surface-elevated: #f7f7f5;
+  --mf-border-subtle: #e0e0da;
+  --mf-border-strong: #c8c8c1;
+  --mf-text-primary: #111111;
+  --mf-text-secondary: #5f5f5b;
+  --mf-text-muted: #8a8a84;
+  --mf-accent: #111111;
+  --mf-accent-ink: #ffffff;
+  --mf-brand-blue: #2563eb;
+  --mf-brand-blue-soft: #eff4ff;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --mf-canvas: #0f0f10;
+  --mf-canvas-deep: #171719;
+  --mf-surface: #1b1b1e;
+  --mf-surface-elevated: #232327;
+  --mf-border-subtle: #2e2e33;
+  --mf-border-strong: #42424a;
+  --mf-text-primary: #f4f4f2;
+  --mf-text-secondary: #a8a8b0;
+  --mf-text-muted: #787882;
+  --mf-accent: #f4f4f2;
+  --mf-accent-ink: #0f0f10;
+  --mf-brand-blue: #3b82f6;
+  --mf-brand-blue-soft: #172542;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    background-color: var(--color-canvas);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+  }
+}
+
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.safe-pt {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 1rem);
+}
+
+.safe-top-toast {
+  top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+}
+
+.safe-pb {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6.5rem);
+}
+
+.safe-bottom-float {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem);
+}

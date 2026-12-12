@@ -1,0 +1,64 @@
+export interface WallpaperItem {
+  id: string
+  title: string
+  author: string
+  resolution: string
+  category: string
+  url: string
+  dimensions?: string | null
+  tags?: string[]
+  palette?: string[]
+  sha256?: string | null
+}
+
+export interface WallpaperRegistry {
+  version: string
+  name: string
+  updatedAt: string
+  items: WallpaperItem[]
+}
+
+export interface ActiveWallpaperState {
+  item: WallpaperItem
+  timestamp: number
+  sourceDeviceId: string
+  sourceDeviceName: string
+  target: string
+}
+
+export interface DiscoveredPeer {
+  deviceId: string
+  name: string
+  platform: string
+  host: string
+  port: number
+  paired: boolean
+  online: boolean
+  lastSeenMs: number
+}
+
+export interface AppSettings {
+  deviceId: string
+  deviceName: string
+  registryUrls: string[]
+  autoApply: boolean
+  defaultRemoteTarget: string
+}
+
+export interface RegistryStatus {
+  url: string
+  name: string
+  count: number
+  error: string | null
+}
+
+export interface AppSnapshot {
+  settings: AppSettings
+  platform: string
+  port: number
+  pairingPin: string
+  activeWallpaper: ActiveWallpaperState | null
+  peers: DiscoveredPeer[]
+}
+
+export type ApplyTarget = 'all' | 'primary' | 'home' | 'lock' | 'both'
