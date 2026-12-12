@@ -9,9 +9,13 @@ use tokio::sync::RwLock;
 
 use models::{
     current_platform, now_ms, ActiveWallpaperState, AppSnapshot, PairRequest, PairResponse,
-    PairedPeerRecord, WallpaperItem, WallpaperRegistry,
+    PairedPeerRecord, WallpaperItem, WallpaperProgress, WallpaperRegistry,
 };
-use p2p::{generate_pin, load_persisted, spawn_p2p_services, AppRuntime, RuntimeInner, DEFAULT_PORT};
+use tauri::Emitter;
+use p2p::{
+    generate_totp_secret, load_persisted, spawn_p2p_services, AppRuntime, RuntimeInner,
+    DEFAULT_PORT,
+};
 
 #[tauri::command]
 async fn get_app_snapshot(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, String> {
@@ -43,37 +47,104 @@ async fn apply_wallpaper(
     target: String,
     sync_to_peers: bool,
 ) -> Result<String, String> {
-    let prepared =
-        wallpaper::download_and_prepare(&rt.http_client, &item.url, &item.id, &rt.cache_dir)
-            .await?;
-    let status_msg = wallpaper::apply_native_wallpaper(&prepared, &target)?;
-
-    let (device_id, device_name) = {
+    let (device_id, device_name, has_peers) = {
         let g = rt.inner.read().await;
-        (g.settings.device_id.clone(), g.settings.device_name.clone())
+        (
+            g.settings.device_id.clone(),
+            g.settings.device_name.clone(),
+            !g.paired_peers.is_empty(),
+        )
+    };
+
+    let now = now_ms();
+    // When syncing to paired peers, coordinate a shared moment so all screens flip together.
+    let apply_at_ms = if sync_to_peers && has_peers {
+        Some(now + 1800)
+    } else {
+        None
     };
 
     let active = ActiveWallpaperState {
-        item,
-        timestamp: now_ms(),
+        item: item.clone(),
+        timestamp: now,
+        apply_at_ms,
         source_device_id: device_id,
         source_device_name: device_name,
-        target,
+        target: target.clone(),
     };
 
     {
         let mut guard = rt.inner.write().await;
         guard.active_wallpaper = Some(active.clone());
     }
-    rt.persist().await;
-    rt.emit_snapshot().await;
 
+    // Start syncing to paired peers immediately in parallel with local download & apply.
     if sync_to_peers {
-        let rt_clone = rt.inner().clone();
+        let rt_broadcast = rt.inner().clone();
+        let active_broadcast = active.clone();
         tauri::async_runtime::spawn(async move {
-            rt_clone.broadcast_wallpaper(active).await;
+            rt_broadcast.broadcast_wallpaper(active_broadcast).await;
         });
     }
+
+    // Persist state and notify UI without waiting for image download/apply.
+    let rt_persist = rt.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        rt_persist.persist().await;
+        rt_persist.emit_snapshot().await;
+    });
+
+    let title = item.title.clone();
+    let prepared = wallpaper::download_and_prepare(
+        &rt.http_client,
+        &item.url,
+        &item.id,
+        &rt.cache_dir,
+        Some(&rt.app_handle),
+        &title,
+    )
+    .await?;
+
+    if let Some(target_ms) = apply_at_ms {
+        let remaining = target_ms - now_ms();
+        if remaining > 0 {
+            let _ = rt.app_handle.emit(
+                "wallpaper-progress",
+                WallpaperProgress {
+                    title: title.clone(),
+                    stage: "Ready · syncing moment...".to_string(),
+                    progress: 82,
+                },
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(remaining as u64)).await;
+        }
+    }
+
+    let _ = rt.app_handle.emit(
+        "wallpaper-progress",
+        WallpaperProgress {
+            title: title.clone(),
+            stage: "Applying wallpaper...".to_string(),
+            progress: 88,
+        },
+    );
+    let target_clone = target.clone();
+    let status_msg =
+        tokio::task::spawn_blocking(move || wallpaper::apply_native_wallpaper(&prepared, &target_clone))
+            .await
+            .map_err(|e| format!("Wallpaper worker panicked: {e}"))??;
+    let _ = rt.app_handle.emit(
+        "wallpaper-progress",
+        WallpaperProgress {
+            title,
+            stage: if sync_to_peers {
+                "Applied & synced".to_string()
+            } else {
+                "Wallpaper updated".to_string()
+            },
+            progress: 100,
+        },
+    );
 
     Ok(status_msg)
 }
@@ -183,7 +254,7 @@ async fn update_settings(
 async fn regenerate_pairing_pin(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, String> {
     {
         let mut guard = rt.inner.write().await;
-        guard.pairing_pin = generate_pin();
+        guard.totp_secret = generate_totp_secret();
     }
     rt.emit_snapshot().await;
     Ok(rt.snapshot().await)
@@ -239,7 +310,7 @@ pub fn run() {
                     paired_peers: persisted.paired_peers,
                     discovered: std::collections::HashMap::new(),
                     active_wallpaper: persisted.active_wallpaper,
-                    pairing_pin: generate_pin(),
+                    totp_secret: generate_totp_secret(),
                 })),
                 http_client,
                 state_file,

@@ -1,14 +1,33 @@
 use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
+use tauri::{AppHandle, Emitter};
 
-/// Downloads an image from `url`, smart-crops it for the current device orientation,
-/// caches it as a PNG inside `cache_dir`, and returns the absolute file path.
+use crate::models::WallpaperProgress;
+
+fn emit_progress(app: Option<&AppHandle>, title: &str, stage: &str, progress: u8) {
+    if let Some(handle) = app {
+        let _ = handle.emit(
+            "wallpaper-progress",
+            WallpaperProgress {
+                title: title.to_string(),
+                stage: stage.to_string(),
+                progress,
+            },
+        );
+    }
+}
+
+/// Downloads an image from `url` (if not already cached), smart-crops it for the
+/// current device orientation, caches it as a high-quality JPEG inside `cache_dir`,
+/// and returns the absolute file path.
 pub async fn download_and_prepare(
     client: &reqwest::Client,
     url: &str,
     wallpaper_id: &str,
     cache_dir: &Path,
+    app: Option<&AppHandle>,
+    title: &str,
 ) -> Result<PathBuf, String> {
     tokio::fs::create_dir_all(cache_dir)
         .await
@@ -23,8 +42,17 @@ pub async fn download_and_prepare(
     } else {
         safe_id
     };
-    let out_path = cache_dir.join(format!("{filename}.png"));
+    let out_path = cache_dir.join(format!("{filename}.jpg"));
 
+    // Fast path: reuse cached prepared wallpaper immediately.
+    if let Ok(meta) = tokio::fs::metadata(&out_path).await
+        && meta.len() > 0
+    {
+        emit_progress(app, title, "Using cached image", 65);
+        return Ok(out_path);
+    }
+
+    emit_progress(app, title, "Downloading image...", 20);
     let bytes = client
         .get(url)
         .send()
@@ -36,22 +64,31 @@ pub async fn download_and_prepare(
         .await
         .map_err(|e| format!("Failed to read wallpaper bytes: {e}"))?;
 
+    emit_progress(app, title, "Preparing for display...", 55);
     let out_path_clone = out_path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let img = image::load_from_memory(&bytes)
             .map_err(|e| format!("Unsupported or corrupted image: {e}"))?;
 
-        // Smart-crop & fill to device orientation using the `image` crate built-in.
         let (target_w, target_h) = target_dimensions();
-        let cropped = img.resize_to_fill(target_w, target_h, FilterType::Lanczos3);
-        cropped
-            .save(&out_path_clone)
-            .map_err(|e| format!("Failed to save processed wallpaper: {e}"))?;
+        let cropped = img
+            .resize_to_fill(target_w, target_h, FilterType::Triangle)
+            .into_rgb8();
+
+        // Save as high-quality JPEG: ~10x faster to encode and decode than PNG.
+        let file = std::fs::File::create(&out_path_clone)
+            .map_err(|e| format!("Failed to create cached wallpaper: {e}"))?;
+        let mut writer = std::io::BufWriter::new(file);
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, 92);
+        encoder
+            .encode_image(&cropped)
+            .map_err(|e| format!("Failed to encode wallpaper JPEG: {e}"))?;
         Ok(())
     })
     .await
     .map_err(|e| format!("Image worker panicked: {e}"))??;
 
+    emit_progress(app, title, "Ready to apply", 78);
     Ok(out_path)
 }
 
@@ -159,11 +196,82 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
 
 #[cfg(target_os = "android")]
 fn apply_android(path: &Path, target: &str) -> Result<String, String> {
-    let _ = path;
-    let scope = match target {
-        "home" => "home screen",
-        "lock" => "lock screen",
-        _ => "home & lock screens",
+    use jni::objects::{JObject, JValue};
+    use jni::JavaVM;
+
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| "Wallpaper path is not valid UTF-8.".to_string())?;
+
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
+        .map_err(|e| format!("Failed to access Android JavaVM: {e}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("Failed to attach JNI thread: {e}"))?;
+
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+
+    let j_path = env
+        .new_string(path_str)
+        .map_err(|e| format!("Failed to allocate JNI path string: {e}"))?;
+
+    let bitmap = env
+        .call_static_method(
+            "android/graphics/BitmapFactory",
+            "decodeFile",
+            "(Ljava/lang/String;)Landroid/graphics/Bitmap;",
+            &[JValue::Object(&j_path)],
+        )
+        .map_err(|e| format!("BitmapFactory.decodeFile failed: {e}"))?
+        .l()
+        .map_err(|e| format!("Invalid bitmap return value: {e}"))?;
+
+    if bitmap.is_null() {
+        return Err("Android could not decode the downloaded wallpaper image.".to_string());
+    }
+
+    let wm = env
+        .call_static_method(
+            "android/app/WallpaperManager",
+            "getInstance",
+            "(Landroid/content/Context;)Landroid/app/WallpaperManager;",
+            &[JValue::Object(&context)],
+        )
+        .map_err(|e| format!("WallpaperManager.getInstance failed: {e}"))?
+        .l()
+        .map_err(|e| format!("Invalid WallpaperManager instance: {e}"))?;
+
+    const FLAG_SYSTEM: i32 = 1;
+    const FLAG_LOCK: i32 = 2;
+    let (which, scope) = match target {
+        "home" => (FLAG_SYSTEM, "home screen"),
+        "lock" => (FLAG_LOCK, "lock screen"),
+        _ => (FLAG_SYSTEM | FLAG_LOCK, "home & lock screens"),
     };
-    Ok(format!("Prepared wallpaper for {scope}."))
+
+    let set_result = env.call_method(
+        &wm,
+        "setBitmap",
+        "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;ZI)I",
+        &[
+            JValue::Object(&bitmap),
+            JValue::Object(&JObject::null()),
+            JValue::Bool(1),
+            JValue::Int(which),
+        ],
+    );
+
+    // Always recycle bitmap to avoid leaking native graphics memory.
+    let _ = env.call_method(&bitmap, "recycle", "()V", &[]);
+    // Leak wrapper so we don't drop the global Activity/Application context owned by ndk_context.
+    std::mem::forget(context);
+
+    set_result.map_err(|e| {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+        format!("WallpaperManager.setBitmap failed: {e}")
+    })?;
+
+    Ok(format!("Applied to {scope}."))
 }

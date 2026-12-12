@@ -14,7 +14,7 @@
     "prepare": "husky || true",
     "dev": "vp dev",
     "detect": "gitleaks git --verbose",
-    "check": "vp check",
+    "check": "vpr check",
     "lint": "vp lint . --fix",
     "format": "vp fmt src/",
     "test:unit": "vp test",

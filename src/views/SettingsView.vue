@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useDebounceFn } from '@vueuse/core'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
 
@@ -10,24 +11,68 @@ const registryUrls = ref<string[]>(['/registries/curated.json'])
 const newRegistryUrl = ref('')
 const autoApply = ref(true)
 const defaultRemoteTarget = ref('both')
+const hydrated = ref(false)
 
 watch(
   () => store.snapshot?.settings,
   (settings) => {
     if (!settings) return
-    deviceName.value = settings.deviceName
-    registryUrls.value = [...settings.registryUrls]
-    autoApply.value = settings.autoApply
-    defaultRemoteTarget.value = settings.defaultRemoteTarget
+    if (!hydrated.value) {
+      deviceName.value = settings.deviceName
+      registryUrls.value = [...settings.registryUrls]
+      autoApply.value = settings.autoApply
+      defaultRemoteTarget.value = settings.defaultRemoteTarget
+      hydrated.value = true
+      return
+    }
+    // Keep external snapshot changes in sync only when values differ.
+    if (deviceName.value.trim() === '' && settings.deviceName) {
+      deviceName.value = settings.deviceName
+    }
   },
   { immediate: true },
 )
+
+async function persistSettings(silent = true) {
+  if (!hydrated.value) return
+  const current = store.snapshot?.settings
+  const next = {
+    deviceName: deviceName.value.trim() || current?.deviceName || 'Device',
+    registryUrls: registryUrls.value.map((u) => u.trim()).filter((u) => u.length > 0),
+    autoApply: autoApply.value,
+    defaultRemoteTarget: defaultRemoteTarget.value,
+  }
+  if (
+    current &&
+    current.deviceName === next.deviceName &&
+    current.autoApply === next.autoApply &&
+    current.defaultRemoteTarget === next.defaultRemoteTarget &&
+    JSON.stringify(current.registryUrls) === JSON.stringify(next.registryUrls)
+  ) {
+    return
+  }
+  await store.saveSettings(next, { silent })
+}
+
+const debouncedPersistName = useDebounceFn(() => {
+  void persistSettings(true)
+}, 400)
+
+watch(deviceName, () => {
+  if (!hydrated.value) return
+  void debouncedPersistName()
+})
+
+watch([autoApply, defaultRemoteTarget], () => {
+  if (!hydrated.value) return
+  void persistSettings(true)
+})
 
 function statusForUrl(url: string) {
   return store.registryStatuses.find((entry) => entry.url === url)
 }
 
-function addRegistryUrl() {
+async function addRegistryUrl() {
   const trimmed = newRegistryUrl.value.trim()
   if (!trimmed) {
     store.showToast('Enter a registry URL first.', 'error')
@@ -37,21 +82,14 @@ function addRegistryUrl() {
     store.showToast('Registry URL is already added.', 'error')
     return
   }
-  registryUrls.value.push(trimmed)
+  registryUrls.value = [...registryUrls.value, trimmed]
   newRegistryUrl.value = ''
+  await persistSettings(false)
 }
 
-function removeRegistryUrl(url: string) {
+async function removeRegistryUrl(url: string) {
   registryUrls.value = registryUrls.value.filter((entry) => entry !== url)
-}
-
-async function handleSaveSettings() {
-  await store.saveSettings({
-    deviceName: deviceName.value,
-    registryUrls: registryUrls.value,
-    autoApply: autoApply.value,
-    defaultRemoteTarget: defaultRemoteTarget.value,
-  })
+  await persistSettings(true)
 }
 
 async function handleReloadRegistries() {
@@ -61,34 +99,22 @@ async function handleReloadRegistries() {
 
 <template>
   <main class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-5xl px-4 sm:px-6 lg:px-8">
-    <header class="mb-5 flex items-center justify-between gap-3 border-b border-border-subtle pb-4">
-      <div class="flex min-w-0 items-center gap-2.5">
-        <img
-          src="/logo.svg"
-          alt="MFrame Logo"
-          class="h-7 w-7 shrink-0 rounded-lg border border-border-subtle bg-white sm:h-8 sm:w-8"
-        />
-        <div class="min-w-0">
-          <h1 class="truncate text-xl font-semibold tracking-tight text-text-primary sm:text-2xl">
-            Settings
-          </h1>
-          <p class="truncate text-[11px] font-medium uppercase tracking-[0.1em] text-text-muted">
-            Preferences & Registries
-          </p>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <ThemeToggle />
-      </div>
-    </header>
-
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start lg:gap-5">
       <!-- General & Sync Preferences -->
       <section class="rounded-[24px] border border-border-subtle bg-surface p-5">
         <h2 class="mb-4 text-base font-semibold text-text-primary">Device Preferences</h2>
 
         <div class="space-y-4">
+          <div
+            class="flex items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-3"
+          >
+            <div>
+              <p class="text-sm font-medium text-text-primary">Appearance</p>
+              <p class="text-xs text-text-secondary">Switch between system, light, and dark mode</p>
+            </div>
+            <ThemeToggle />
+          </div>
+
           <div>
             <label
               class="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted"
@@ -111,11 +137,7 @@ async function handleReloadRegistries() {
                 Last-write-wins timestamp when paired devices update
               </p>
             </div>
-            <input
-              v-model="autoApply"
-              type="checkbox"
-              class="h-4.5 w-4.5 shrink-0 accent-[var(--mf-accent)]"
-            />
+            <input v-model="autoApply" type="checkbox" class="shrink-0" />
           </div>
 
           <div>
@@ -134,14 +156,6 @@ async function handleReloadRegistries() {
               <option value="lock">Lock Screen (Android)</option>
             </select>
           </div>
-
-          <button
-            type="button"
-            class="w-full cursor-pointer rounded-full bg-accent px-5 py-3 text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90"
-            @click="handleSaveSettings"
-          >
-            Save Settings
-          </button>
         </div>
       </section>
 
@@ -215,8 +229,8 @@ async function handleReloadRegistries() {
 
           <p class="text-[11px] text-text-muted">
             Only the default registry is loaded on startup. Additional registries (such as
-            <code>/registries/celebs.json</code>) are shown only after you add their links and click
-            <strong>Save Settings</strong>.
+            <code>/registries/celebs.json</code>) are saved and loaded automatically when you add
+            their links.
           </p>
         </div>
       </section>

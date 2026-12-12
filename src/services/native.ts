@@ -6,6 +6,7 @@ import type {
   ActiveWallpaperState,
   AppSnapshot,
   WallpaperItem,
+  WallpaperProgress,
   WallpaperRegistry,
 } from '@/types/app'
 
@@ -27,6 +28,7 @@ function loadBrowserSnapshot(): AppSnapshot {
     platform: 'windows',
     port: 47831,
     pairingPin: '000000',
+    pairingPinTtl: 30,
     activeWallpaper: null,
     peers: [],
   }
@@ -60,7 +62,16 @@ export async function getAppSnapshot(): Promise<AppSnapshot> {
 export async function fetchRegistry(url: string): Promise<WallpaperRegistry> {
   const trimmed = url.trim() || '/registries/curated.json'
   if (trimmed.startsWith('/') || !isTauriRuntime()) {
-    return ofetch<WallpaperRegistry>(trimmed)
+    const data = await ofetch<unknown>(trimmed)
+    if (
+      typeof data !== 'object' ||
+      data === null ||
+      !('items' in data) ||
+      !Array.isArray((data as { items: unknown }).items)
+    ) {
+      throw new Error(`Registry "${trimmed}" not found or missing valid "items" array.`)
+    }
+    return data as WallpaperRegistry
   }
   return invoke<WallpaperRegistry>('fetch_registry', { url: trimmed })
 }
@@ -114,7 +125,8 @@ export async function updateSettings(payload: {
 export async function regeneratePairingPin(): Promise<AppSnapshot> {
   if (!isTauriRuntime()) {
     const pin = String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')
-    return { ...loadBrowserSnapshot(), pairingPin: pin }
+    const ttl = 30 - (Math.floor(Date.now() / 1000) % 30)
+    return { ...loadBrowserSnapshot(), pairingPin: pin, pairingPinTtl: ttl }
   }
   return invoke<AppSnapshot>('regenerate_pairing_pin')
 }
@@ -136,4 +148,11 @@ export async function onWallpaperSynced(
 ): Promise<UnlistenFn | null> {
   if (!isTauriRuntime()) return null
   return listen<ActiveWallpaperState>('wallpaper-synced', (event) => handler(event.payload))
+}
+
+export async function onWallpaperProgress(
+  handler: (progress: WallpaperProgress) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null
+  return listen<WallpaperProgress>('wallpaper-progress', (event) => handler(event.payload))
 }

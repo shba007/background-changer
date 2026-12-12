@@ -9,7 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 // https://vite.dev/config/
 export default defineConfig({
   staged: {
-    '*': 'vp check --fix',
+    '*': 'vpr check --fix',
   },
   fmt: {
     semi: false,

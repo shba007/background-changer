@@ -21,6 +21,7 @@ export interface WallpaperRegistry {
 export interface ActiveWallpaperState {
   item: WallpaperItem
   timestamp: number
+  applyAtMs?: number | null
   sourceDeviceId: string
   sourceDeviceName: string
   target: string
@@ -57,8 +58,15 @@ export interface AppSnapshot {
   platform: string
   port: number
   pairingPin: string
+  pairingPinTtl: number
   activeWallpaper: ActiveWallpaperState | null
   peers: DiscoveredPeer[]
+}
+
+export interface WallpaperProgress {
+  title: string
+  stage: string
+  progress: number
 }
 
 export type ApplyTarget = 'all' | 'primary' | 'home' | 'lock' | 'both'

@@ -22,6 +22,7 @@
         "minHeight": 480,
         "center": true,
         "resizable": true,
+        "decorations": false,
         "fullscreen": false
       }
     ],

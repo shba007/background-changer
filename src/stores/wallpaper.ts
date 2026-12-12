@@ -1,7 +1,13 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import { useTimeoutFn } from '@vueuse/core'
-import type { AppSnapshot, RegistryStatus, WallpaperItem } from '@/types/app'
+import { useIntervalFn, useTimeoutFn } from '@vueuse/core'
+import type {
+  ActiveWallpaperState,
+  AppSnapshot,
+  RegistryStatus,
+  WallpaperItem,
+  WallpaperProgress,
+} from '@/types/app'
 import * as native from '@/services/native'
 
 export const DEFAULT_REGISTRY_URL = '/registries/curated.json'
@@ -15,11 +21,44 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
   const applying = ref(false)
   const toastMessage = ref<string | null>(null)
   const toastType = ref<'ok' | 'error'>('ok')
+  const syncToast = ref<ActiveWallpaperState | null>(null)
+  const pinToast = ref<{ pin: string; ttl: number } | null>(null)
+  const progressToast = ref<WallpaperProgress | null>(null)
+  const { start: startProgressClearTimer, stop: stopProgressClearTimer } = useTimeoutFn(
+    () => {
+      progressToast.value = null
+    },
+    1100,
+    { immediate: false },
+  )
   const { start: startToastTimer, stop: stopToastTimer } = useTimeoutFn(
     () => {
       toastMessage.value = null
     },
     3400,
+    { immediate: false },
+  )
+  const { start: startSyncToastTimer, stop: stopSyncToastTimer } = useTimeoutFn(
+    () => {
+      syncToast.value = null
+    },
+    4200,
+    { immediate: false },
+  )
+  const { pause: pausePinCountdown, resume: resumePinCountdown } = useIntervalFn(
+    () => {
+      if (!pinToast.value) {
+        pausePinCountdown()
+        return
+      }
+      if (pinToast.value.ttl <= 1) {
+        pinToast.value = null
+        pausePinCountdown()
+      } else {
+        pinToast.value = { ...pinToast.value, ttl: pinToast.value.ttl - 1 }
+      }
+    },
+    1000,
     { immediate: false },
   )
 
@@ -36,6 +75,41 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     toastType.value = type
     stopToastTimer()
     startToastTimer()
+  }
+
+  let listenersReady = false
+  let lastNotifiedSyncTs = 0
+
+  function showSyncToast(state: ActiveWallpaperState) {
+    if (state.timestamp <= lastNotifiedSyncTs) return
+    lastNotifiedSyncTs = state.timestamp
+    syncToast.value = state
+    stopSyncToastTimer()
+    startSyncToastTimer()
+  }
+
+  function dismissSyncToast() {
+    stopSyncToastTimer()
+    syncToast.value = null
+  }
+
+  function showPinToast(pin: string, ttl: number) {
+    pinToast.value = { pin, ttl: Math.max(1, ttl) }
+    pausePinCountdown()
+    resumePinCountdown()
+  }
+
+  function dismissPinToast() {
+    pausePinCountdown()
+    pinToast.value = null
+  }
+
+  function updateProgressToast(progress: WallpaperProgress) {
+    progressToast.value = progress
+    stopProgressClearTimer()
+    if (progress.progress >= 100) {
+      startProgressClearTimer()
+    }
   }
 
   function findById(id: string): WallpaperItem | undefined {
@@ -96,15 +170,33 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
   }
 
   async function init() {
-    snapshot.value = await native.getAppSnapshot()
-    await loadRegistries()
+    if (!listenersReady) {
+      listenersReady = true
+      await native.onSnapshotUpdated((next) => {
+        const prevTs = snapshot.value?.activeWallpaper?.timestamp ?? 0
+        snapshot.value = next
+        const incoming = next.activeWallpaper
+        if (
+          incoming &&
+          incoming.sourceDeviceId !== next.settings.deviceId &&
+          incoming.timestamp > prevTs
+        ) {
+          showSyncToast(incoming)
+        }
+      })
+      await native.onWallpaperSynced((state) => {
+        showSyncToast(state)
+      })
+      await native.onWallpaperProgress((progress) => {
+        updateProgressToast(progress)
+      })
+    }
 
-    await native.onSnapshotUpdated((next) => {
-      snapshot.value = next
-    })
-    await native.onWallpaperSynced((state) => {
-      showToast(`Synced "${state.item.title}" from ${state.sourceDeviceName}`)
-    })
+    snapshot.value = await native.getAppSnapshot()
+    if (snapshot.value?.activeWallpaper) {
+      lastNotifiedSyncTs = Math.max(lastNotifiedSyncTs, snapshot.value.activeWallpaper.timestamp)
+    }
+    await loadRegistries()
   }
 
   async function applyItem(item: WallpaperItem, target: string, syncToPeers: boolean) {
@@ -121,8 +213,11 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
           target,
         }
       }
-      showToast(message, 'ok')
+      if (!progressToast.value) {
+        showToast(message, 'ok')
+      }
     } catch (error) {
+      progressToast.value = null
       const message = error instanceof Error ? error.message : 'Failed to apply wallpaper.'
       showToast(message, 'error')
     } finally {
@@ -130,12 +225,15 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     }
   }
 
-  async function saveSettings(payload: {
-    deviceName: string
-    registryUrls: string[]
-    autoApply: boolean
-    defaultRemoteTarget: string
-  }) {
+  async function saveSettings(
+    payload: {
+      deviceName: string
+      registryUrls: string[]
+      autoApply: boolean
+      defaultRemoteTarget: string
+    },
+    options?: { silent?: boolean },
+  ) {
     try {
       const cleaned = payload.registryUrls.map((u) => u.trim()).filter((u) => u.length > 0)
       const prevUrls = JSON.stringify(registryUrls.value)
@@ -143,7 +241,9 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
         ...payload,
         registryUrls: cleaned,
       })
-      showToast('Settings saved')
+      if (!options?.silent) {
+        showToast('Settings saved')
+      }
       if (JSON.stringify(cleaned) !== prevUrls) {
         await loadRegistries(cleaned)
       }
@@ -170,9 +270,16 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     }
   }
 
+  async function revealPin() {
+    const snap = await native.getAppSnapshot()
+    snapshot.value = snap
+    showPinToast(snap.pairingPin, snap.pairingPinTtl || 30)
+  }
+
   async function rotatePin() {
-    snapshot.value = await native.regeneratePairingPin()
-    showToast('Generated new pairing PIN')
+    const snap = await native.regeneratePairingPin()
+    snapshot.value = snap
+    showPinToast(snap.pairingPin, snap.pairingPinTtl || 30)
   }
 
   async function triggerSync() {
@@ -190,6 +297,9 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     applying,
     toastMessage,
     toastType,
+    syncToast,
+    pinToast,
+    progressToast,
     activeWallpaper,
     platform,
     pairedCount,
@@ -201,8 +311,13 @@ export const useWallpaperStore = defineStore('wallpaper', () => {
     saveSettings,
     pair,
     unpair,
+    revealPin,
     rotatePin,
     triggerSync,
     showToast,
+    showSyncToast,
+    dismissSyncToast,
+    showPinToast,
+    dismissPinToast,
   }
 })

@@ -7,25 +7,6 @@ const store = useWallpaperStore()
 
 <template>
   <main class="safe-pt safe-pb mx-auto min-h-screen w-full max-w-7xl px-4 sm:px-6 lg:px-8">
-    <header class="mb-5 flex items-center justify-between gap-3 border-b border-border-subtle pb-4">
-      <div class="flex min-w-0 items-center gap-2.5">
-        <img
-          src="/logo.svg"
-          alt="MFrame Logo"
-          class="h-7 w-7 shrink-0 rounded-lg border border-border-subtle bg-white sm:h-8 sm:w-8"
-        />
-        <h1 class="truncate text-xl font-semibold tracking-tight text-text-primary sm:text-2xl">
-          Wallpaper
-        </h1>
-      </div>
-
-      <span
-        class="shrink-0 rounded-full border border-border-subtle bg-surface px-3 py-1.5 text-[11px] font-medium uppercase tracking-widest text-text-secondary"
-      >
-        {{ store.items.length }} {{ store.items.length === 1 ? 'item' : 'items' }}
-      </span>
-    </header>
-
     <div
       v-if="store.loadingRegistry"
       class="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"

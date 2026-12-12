@@ -34,6 +34,9 @@ pub struct ActiveWallpaperState {
     pub item: WallpaperItem,
     /// Unix timestamp in milliseconds used for last-write-wins conflict resolution.
     pub timestamp: i64,
+    /// Optional synchronized Unix timestamp (ms) when all devices should apply simultaneously.
+    #[serde(default)]
+    pub apply_at_ms: Option<i64>,
     pub source_device_id: String,
     pub source_device_name: String,
     pub target: String,
@@ -94,6 +97,7 @@ pub struct AppSnapshot {
     pub platform: String,
     pub port: u16,
     pub pairing_pin: String,
+    pub pairing_pin_ttl: u64,
     pub active_wallpaper: Option<ActiveWallpaperState>,
     pub peers: Vec<DiscoveredPeer>,
 }
@@ -131,6 +135,14 @@ pub struct SyncRequest {
 pub struct StateResponse {
     pub ok: bool,
     pub active_wallpaper: Option<ActiveWallpaperState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperProgress {
+    pub title: String,
+    pub stage: String,
+    pub progress: u8,
 }
 
 pub fn current_platform() -> &'static str {

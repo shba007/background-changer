@@ -221,47 +221,47 @@ async function handleApply(target: string) {
           </div>
 
           <!-- Per-apply target selector -->
-          <div v-if="showTargets" class="mt-4 space-y-2 border-t border-border-subtle pt-4">
-            <p class="text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted">
-              Apply Target ({{ store.platform }})
-            </p>
+          <div class="expand-panel" :data-open="showTargets">
+            <div class="expand-inner">
+              <div class="mt-4 space-y-2 border-t border-border-subtle pt-4">
+                <p class="text-[11px] font-semibold uppercase tracking-[0.1em] text-text-muted">
+                  Apply Target ({{ store.platform }})
+                </p>
 
-            <button
-              v-for="opt in applyOptions"
-              :key="opt.id"
-              type="button"
-              :disabled="store.applying"
-              class="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-2.5 text-left transition-colors hover:border-accent hover:bg-canvas-deep disabled:opacity-50"
-              @click="handleApply(opt.id)"
-            >
-              <div>
-                <p class="text-sm font-medium text-text-primary">{{ opt.label }}</p>
-                <p class="text-[11px] text-text-secondary">{{ opt.description }}</p>
+                <button
+                  v-for="opt in applyOptions"
+                  :key="opt.id"
+                  type="button"
+                  :disabled="store.applying"
+                  class="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-2.5 text-left transition-colors hover:border-accent hover:bg-canvas-deep disabled:opacity-50"
+                  @click="handleApply(opt.id)"
+                >
+                  <div>
+                    <p class="text-sm font-medium text-text-primary">{{ opt.label }}</p>
+                    <p class="text-[11px] text-text-secondary">{{ opt.description }}</p>
+                  </div>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    class="h-4 w-4 text-text-secondary"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+
+                <label class="flex cursor-pointer items-center justify-between pt-1.5 text-xs">
+                  <span class="text-text-secondary">
+                    Sync to paired devices ({{ store.pairedCount }})
+                  </span>
+                  <input v-model="syncToPeers" type="checkbox" />
+                </label>
               </div>
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-4 w-4 text-text-secondary"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="m9 18 6-6-6-6" />
-              </svg>
-            </button>
-
-            <label class="flex cursor-pointer items-center justify-between pt-1.5 text-xs">
-              <span class="text-text-secondary">
-                Sync to paired devices ({{ store.pairedCount }})
-              </span>
-              <input
-                v-model="syncToPeers"
-                type="checkbox"
-                class="h-4 w-4 accent-[var(--mf-accent)]"
-              />
-            </label>
+            </div>
           </div>
         </div>
 

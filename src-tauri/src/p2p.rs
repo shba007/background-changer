@@ -8,13 +8,14 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
-use rand::Rng;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
+use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::models::{
     current_platform, now_ms, ActiveWallpaperState, AppSettings, AppSnapshot, DiscoveredPeer,
     PairRequest, PairResponse, PairedPeerRecord, PersistedState, StateResponse, SyncRequest,
+    WallpaperProgress,
 };
 use crate::wallpaper;
 
@@ -37,12 +38,37 @@ pub struct RuntimeInner {
     pub paired_peers: Vec<PairedPeerRecord>,
     pub discovered: HashMap<String, DiscoveredPeer>,
     pub active_wallpaper: Option<ActiveWallpaperState>,
-    pub pairing_pin: String,
+    pub totp_secret: Vec<u8>,
 }
 
-pub fn generate_pin() -> String {
-    let mut rng = rand::thread_rng();
-    format!("{:06}", rng.gen_range(0..1_000_000))
+const TOTP_STEP_SECS: u64 = 30;
+
+pub fn generate_totp_secret() -> Vec<u8> {
+    Secret::generate_secret()
+        .to_bytes()
+        .unwrap_or_else(|_| uuid::Uuid::new_v4().as_bytes().to_vec())
+}
+
+fn build_totp(secret: &[u8]) -> TOTP {
+    TOTP::new_unchecked(Algorithm::SHA1, 6, 1, TOTP_STEP_SECS, secret.to_vec())
+}
+
+pub fn current_totp_pin(secret: &[u8]) -> String {
+    build_totp(secret)
+        .generate_current()
+        .unwrap_or_else(|_| "000000".to_string())
+}
+
+pub fn current_totp_ttl(secret: &[u8]) -> u64 {
+    build_totp(secret).ttl().unwrap_or(TOTP_STEP_SECS)
+}
+
+pub fn verify_totp_pin(secret: &[u8], pin: &str) -> bool {
+    let trimmed = pin.trim();
+    if trimmed.len() != 6 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    build_totp(secret).check_current(trimmed).unwrap_or(false)
 }
 
 fn default_device_name() -> String {
@@ -128,7 +154,8 @@ impl AppRuntime {
             settings: guard.settings.clone(),
             platform: current_platform().to_string(),
             port: self.port,
-            pairing_pin: guard.pairing_pin.clone(),
+            pairing_pin: current_totp_pin(&guard.totp_secret),
+            pairing_pin_ttl: current_totp_ttl(&guard.totp_secret),
             active_wallpaper: guard.active_wallpaper.clone(),
             peers,
         }
@@ -142,19 +169,28 @@ impl AppRuntime {
     pub async fn broadcast_wallpaper(&self, state: ActiveWallpaperState) {
         let peers = { self.inner.read().await.paired_peers.clone() };
 
+        // Fan out to all paired devices concurrently instead of sequentially.
+        let mut tasks = Vec::with_capacity(peers.len());
         for peer in peers {
-            let url = format!("http://{}:{}/sync", peer.host, peer.port);
-            let req = SyncRequest {
-                token: peer.token.clone(),
-                state: state.clone(),
-            };
-            let _ = self
-                .http_client
-                .post(url)
-                .timeout(std::time::Duration::from_secs(4))
-                .json(&req)
-                .send()
-                .await;
+            let client = self.http_client.clone();
+            let req_state = state.clone();
+            tasks.push(tauri::async_runtime::spawn(async move {
+                let url = format!("http://{}:{}/sync", peer.host, peer.port);
+                let req = SyncRequest {
+                    token: peer.token,
+                    state: req_state,
+                };
+                let _ = client
+                    .post(url)
+                    .timeout(std::time::Duration::from_secs(4))
+                    .json(&req)
+                    .send()
+                    .await;
+            }));
+        }
+
+        for task in tasks {
+            let _ = task.await;
         }
     }
 
@@ -208,10 +244,43 @@ impl AppRuntime {
                     &winner.item.url,
                     &winner.item.id,
                     &self.cache_dir,
+                    Some(&self.app_handle),
+                    &winner.item.title,
                 )
                 .await
             {
+                if let Some(target_ms) = winner.apply_at_ms {
+                    let remaining = target_ms - now_ms();
+                    if remaining > 0 {
+                        let _ = self.app_handle.emit(
+                            "wallpaper-progress",
+                            WallpaperProgress {
+                                title: winner.item.title.clone(),
+                                stage: "Ready · syncing moment...".to_string(),
+                                progress: 82,
+                            },
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(remaining as u64))
+                            .await;
+                    }
+                }
+                let _ = self.app_handle.emit(
+                    "wallpaper-progress",
+                    WallpaperProgress {
+                        title: winner.item.title.clone(),
+                        stage: "Applying synced wallpaper...".to_string(),
+                        progress: 88,
+                    },
+                );
                 let _ = wallpaper::apply_native_wallpaper(&path, &default_target);
+                let _ = self.app_handle.emit(
+                    "wallpaper-progress",
+                    WallpaperProgress {
+                        title: winner.item.title.clone(),
+                        stage: "Synced wallpaper applied".to_string(),
+                        progress: 100,
+                    },
+                );
             }
             self.emit_snapshot().await;
         }
@@ -409,21 +478,21 @@ async fn handle_pair(
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<SocketAddr>,
     Json(req): Json<PairRequest>,
 ) -> (StatusCode, Json<PairResponse>) {
-    let (my_id, my_name, expected_pin) = {
+    let (my_id, my_name, totp_secret) = {
         let g = rt.inner.read().await;
         (
             g.settings.device_id.clone(),
             g.settings.device_name.clone(),
-            g.pairing_pin.clone(),
+            g.totp_secret.clone(),
         )
     };
 
-    if req.pin.trim() != expected_pin {
+    if !verify_totp_pin(&totp_secret, &req.pin) {
         return (
             StatusCode::FORBIDDEN,
             Json(PairResponse {
                 ok: false,
-                message: "Invalid pairing PIN.".to_string(),
+                message: "Invalid or expired pairing code.".to_string(),
                 token: None,
                 device_id: my_id,
                 name: my_name,
@@ -445,7 +514,7 @@ async fn handle_pair(
             token: token.clone(),
             paired_at_ms: now_ms(),
         });
-        guard.pairing_pin = generate_pin();
+        guard.totp_secret = generate_totp_secret();
     }
     rt.persist().await;
     rt.emit_snapshot().await;
@@ -504,6 +573,7 @@ async fn handle_sync(
         if auto_apply {
             let http_client = rt.http_client.clone();
             let cache_dir = rt.cache_dir.clone();
+            let app_handle = rt.app_handle.clone();
             let state = req.state;
             tauri::async_runtime::spawn(async move {
                 if let Ok(path) = wallpaper::download_and_prepare(
@@ -511,10 +581,43 @@ async fn handle_sync(
                     &state.item.url,
                     &state.item.id,
                     &cache_dir,
+                    Some(&app_handle),
+                    &state.item.title,
                 )
                 .await
                 {
+                    if let Some(target_ms) = state.apply_at_ms {
+                        let remaining = target_ms - now_ms();
+                        if remaining > 0 {
+                            let _ = app_handle.emit(
+                                "wallpaper-progress",
+                                WallpaperProgress {
+                                    title: state.item.title.clone(),
+                                    stage: "Ready · syncing moment...".to_string(),
+                                    progress: 82,
+                                },
+                            );
+                            tokio::time::sleep(std::time::Duration::from_millis(remaining as u64))
+                                .await;
+                        }
+                    }
+                    let _ = app_handle.emit(
+                        "wallpaper-progress",
+                        WallpaperProgress {
+                            title: state.item.title.clone(),
+                            stage: "Applying synced wallpaper...".to_string(),
+                            progress: 88,
+                        },
+                    );
                     let _ = wallpaper::apply_native_wallpaper(&path, &default_target);
+                    let _ = app_handle.emit(
+                        "wallpaper-progress",
+                        WallpaperProgress {
+                            title: state.item.title.clone(),
+                            stage: "Synced wallpaper applied".to_string(),
+                            progress: 100,
+                        },
+                    );
                 }
             });
         }
