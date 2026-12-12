@@ -13,8 +13,7 @@ use models::{
 };
 use tauri::Emitter;
 use p2p::{
-    generate_totp_secret, load_persisted, spawn_p2p_services, AppRuntime, RuntimeInner,
-    DEFAULT_PORT,
+    generate_totp, load_persisted, spawn_p2p_services, AppRuntime, RuntimeInner, DEFAULT_PORT,
 };
 
 #[tauri::command]
@@ -254,7 +253,7 @@ async fn update_settings(
 async fn regenerate_pairing_pin(rt: State<'_, AppRuntime>) -> Result<AppSnapshot, String> {
     {
         let mut guard = rt.inner.write().await;
-        guard.totp_secret = generate_totp_secret();
+        guard.totp = generate_totp();
     }
     rt.emit_snapshot().await;
     Ok(rt.snapshot().await)
@@ -310,7 +309,7 @@ pub fn run() {
                     paired_peers: persisted.paired_peers,
                     discovered: std::collections::HashMap::new(),
                     active_wallpaper: persisted.active_wallpaper,
-                    totp_secret: generate_totp_secret(),
+                    totp: generate_totp(),
                 })),
                 http_client,
                 state_file,

@@ -1,4 +1,4 @@
-name: MFrame CI
+name: Vue CI
 
 permissions:
   contents: write

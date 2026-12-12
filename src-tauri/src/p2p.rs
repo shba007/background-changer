@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
-use totp_rs::{Algorithm, Secret, TOTP};
+use totp_rs::Totp;
 
 use crate::models::{
     current_platform, now_ms, ActiveWallpaperState, AppSettings, AppSnapshot, DiscoveredPeer,
@@ -38,37 +38,27 @@ pub struct RuntimeInner {
     pub paired_peers: Vec<PairedPeerRecord>,
     pub discovered: HashMap<String, DiscoveredPeer>,
     pub active_wallpaper: Option<ActiveWallpaperState>,
-    pub totp_secret: Vec<u8>,
+    pub totp: Totp,
 }
 
-const TOTP_STEP_SECS: u64 = 30;
-
-pub fn generate_totp_secret() -> Vec<u8> {
-    Secret::generate_secret()
-        .to_bytes()
-        .unwrap_or_else(|_| uuid::Uuid::new_v4().as_bytes().to_vec())
+pub fn generate_totp() -> Totp {
+    Totp::default()
 }
 
-fn build_totp(secret: &[u8]) -> TOTP {
-    TOTP::new_unchecked(Algorithm::SHA1, 6, 1, TOTP_STEP_SECS, secret.to_vec())
+pub fn current_totp_pin(totp: &Totp) -> String {
+    totp.generate_current().to_string()
 }
 
-pub fn current_totp_pin(secret: &[u8]) -> String {
-    build_totp(secret)
-        .generate_current()
-        .unwrap_or_else(|_| "000000".to_string())
+pub fn current_totp_ttl(totp: &Totp) -> u64 {
+    totp.ttl()
 }
 
-pub fn current_totp_ttl(secret: &[u8]) -> u64 {
-    build_totp(secret).ttl().unwrap_or(TOTP_STEP_SECS)
-}
-
-pub fn verify_totp_pin(secret: &[u8], pin: &str) -> bool {
+pub fn verify_totp_pin(totp: &Totp, pin: &str) -> bool {
     let trimmed = pin.trim();
     if trimmed.len() != 6 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
         return false;
     }
-    build_totp(secret).check_current(trimmed).unwrap_or(false)
+    totp.check_current(trimmed).is_some()
 }
 
 fn default_device_name() -> String {
@@ -154,8 +144,8 @@ impl AppRuntime {
             settings: guard.settings.clone(),
             platform: current_platform().to_string(),
             port: self.port,
-            pairing_pin: current_totp_pin(&guard.totp_secret),
-            pairing_pin_ttl: current_totp_ttl(&guard.totp_secret),
+            pairing_pin: current_totp_pin(&guard.totp),
+            pairing_pin_ttl: current_totp_ttl(&guard.totp),
             active_wallpaper: guard.active_wallpaper.clone(),
             peers,
         }
@@ -478,16 +468,16 @@ async fn handle_pair(
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<SocketAddr>,
     Json(req): Json<PairRequest>,
 ) -> (StatusCode, Json<PairResponse>) {
-    let (my_id, my_name, totp_secret) = {
+    let (my_id, my_name, totp) = {
         let g = rt.inner.read().await;
         (
             g.settings.device_id.clone(),
             g.settings.device_name.clone(),
-            g.totp_secret.clone(),
+            g.totp.clone(),
         )
     };
 
-    if !verify_totp_pin(&totp_secret, &req.pin) {
+    if !verify_totp_pin(&totp, &req.pin) {
         return (
             StatusCode::FORBIDDEN,
             Json(PairResponse {
@@ -514,7 +504,7 @@ async fn handle_pair(
             token: token.clone(),
             paired_at_ms: now_ms(),
         });
-        guard.totp_secret = generate_totp_secret();
+        guard.totp = generate_totp();
     }
     rt.persist().await;
     rt.emit_snapshot().await;

@@ -197,50 +197,11 @@ fn apply_windows(path: &Path, target: &str) -> Result<String, String> {
 #[cfg(target_os = "android")]
 fn apply_android(path: &Path, target: &str) -> Result<String, String> {
     use jni::objects::{JObject, JValue};
-    use jni::JavaVM;
+    use jni::{jni_sig, jni_str, JavaVM};
 
     let path_str = path
         .to_str()
         .ok_or_else(|| "Wallpaper path is not valid UTF-8.".to_string())?;
-
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }
-        .map_err(|e| format!("Failed to access Android JavaVM: {e}"))?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|e| format!("Failed to attach JNI thread: {e}"))?;
-
-    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-
-    let j_path = env
-        .new_string(path_str)
-        .map_err(|e| format!("Failed to allocate JNI path string: {e}"))?;
-
-    let bitmap = env
-        .call_static_method(
-            "android/graphics/BitmapFactory",
-            "decodeFile",
-            "(Ljava/lang/String;)Landroid/graphics/Bitmap;",
-            &[JValue::Object(&j_path)],
-        )
-        .map_err(|e| format!("BitmapFactory.decodeFile failed: {e}"))?
-        .l()
-        .map_err(|e| format!("Invalid bitmap return value: {e}"))?;
-
-    if bitmap.is_null() {
-        return Err("Android could not decode the downloaded wallpaper image.".to_string());
-    }
-
-    let wm = env
-        .call_static_method(
-            "android/app/WallpaperManager",
-            "getInstance",
-            "(Landroid/content/Context;)Landroid/app/WallpaperManager;",
-            &[JValue::Object(&context)],
-        )
-        .map_err(|e| format!("WallpaperManager.getInstance failed: {e}"))?
-        .l()
-        .map_err(|e| format!("Invalid WallpaperManager instance: {e}"))?;
 
     const FLAG_SYSTEM: i32 = 1;
     const FLAG_LOCK: i32 = 2;
@@ -250,28 +211,76 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
         _ => (FLAG_SYSTEM | FLAG_LOCK, "home & lock screens"),
     };
 
-    let set_result = env.call_method(
-        &wm,
-        "setBitmap",
-        "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;ZI)I",
-        &[
-            JValue::Object(&bitmap),
-            JValue::Object(&JObject::null()),
-            JValue::Bool(1),
-            JValue::Int(which),
-        ],
-    );
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
 
-    // Always recycle bitmap to avoid leaking native graphics memory.
-    let _ = env.call_method(&bitmap, "recycle", "()V", &[]);
-    // Leak wrapper so we don't drop the global Activity/Application context owned by ndk_context.
-    std::mem::forget(context);
+    struct JniMsg(String);
+    impl From<jni::errors::Error> for JniMsg {
+        fn from(err: jni::errors::Error) -> Self {
+            Self(format!("JNI error: {err}"))
+        }
+    }
 
-    set_result.map_err(|e| {
-        let _ = env.exception_describe();
-        let _ = env.exception_clear();
-        format!("WallpaperManager.setBitmap failed: {e}")
-    })?;
+    vm.attach_current_thread(|env| -> Result<String, JniMsg> {
+        let context = unsafe { JObject::from_raw(env, ctx.context().cast()) };
 
-    Ok(format!("Applied to {scope}."))
+        let j_path = env
+            .new_string(path_str)
+            .map_err(|e| JniMsg(format!("Failed to allocate JNI path string: {e}")))?;
+
+        let bitmap = env
+            .call_static_method(
+                jni_str!("android/graphics/BitmapFactory"),
+                jni_str!("decodeFile"),
+                jni_sig!("(Ljava/lang/String;)Landroid/graphics/Bitmap;"),
+                &[JValue::Object(&j_path)],
+            )
+            .map_err(|e| JniMsg(format!("BitmapFactory.decodeFile failed: {e}")))?
+            .l()
+            .map_err(|e| JniMsg(format!("Invalid bitmap return value: {e}")))?;
+
+        if bitmap.is_null() {
+            std::mem::forget(context);
+            return Err(JniMsg(
+                "Android could not decode the downloaded wallpaper image.".to_string(),
+            ));
+        }
+
+        let wm = env
+            .call_static_method(
+                jni_str!("android/app/WallpaperManager"),
+                jni_str!("getInstance"),
+                jni_sig!("(Landroid/content/Context;)Landroid/app/WallpaperManager;"),
+                &[JValue::Object(&context)],
+            )
+            .map_err(|e| JniMsg(format!("WallpaperManager.getInstance failed: {e}")))?
+            .l()
+            .map_err(|e| JniMsg(format!("Invalid WallpaperManager instance: {e}")))?;
+
+        let set_result = env.call_method(
+            &wm,
+            jni_str!("setBitmap"),
+            jni_sig!("(Landroid/graphics/Bitmap;Landroid/graphics/Rect;ZI)I"),
+            &[
+                JValue::Object(&bitmap),
+                JValue::Object(&JObject::null()),
+                JValue::Bool(true),
+                JValue::Int(which),
+            ],
+        );
+
+        // Always recycle bitmap to avoid leaking native graphics memory.
+        let _ = env.call_method(&bitmap, jni_str!("recycle"), jni_sig!("()V"), &[]);
+        // Leak wrapper so we don't drop the global Activity/Application context owned by ndk_context.
+        std::mem::forget(context);
+
+        set_result.map_err(|e| {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+            JniMsg(format!("WallpaperManager.setBitmap failed: {e}"))
+        })?;
+
+        Ok(format!("Applied to {scope}."))
+    })
+    .map_err(|e| e.0)
 }
