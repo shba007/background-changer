@@ -1,5 +1,17 @@
 # mframe
 
+## v0.1.4
+
+[compare changes](https://github.com/shba007/mframe/compare/v0.1.3...v0.1.4)
+
+### 🎨 Styles
+
+- Format tauri configuration for improved readability ([7999756](https://github.com/shba007/mframe/commit/7999756))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.3
 
 [compare changes](https://github.com/shba007/mframe/compare/v0.1.2...v0.1.3)
