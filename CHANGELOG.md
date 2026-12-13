@@ -1,5 +1,17 @@
 # mframe
 
+## v0.1.5
+
+[compare changes](https://github.com/shba007/mframe/compare/v0.1.4...v0.1.5)
+
+### 🚀 Enhancements
+
+- Add auto-update functionality and UI feedback for updates ([af41eac](https://github.com/shba007/mframe/commit/af41eac))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.4
 
 [compare changes](https://github.com/shba007/mframe/compare/v0.1.3...v0.1.4)
