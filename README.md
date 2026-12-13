@@ -8,6 +8,10 @@
   <strong>Local peer-to-peer wallpaper changer & sync app for Windows and Android.</strong>
 </p>
 
+<p align="center">
+  <img src="./public/screenshot.png" alt="MFrame Screenshot" width="100%" />
+</p>
+
 ---
 
 ## Stack

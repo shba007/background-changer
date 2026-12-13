@@ -6,10 +6,12 @@ import BottomDock from '@/components/BottomDock.vue'
 import WindowTitlebar from '@/components/WindowTitlebar.vue'
 import { useWallpaperStore } from '@/stores/wallpaper'
 import { initThemeMode } from '@/composables/useThemeMode'
+import { useAppUpdater } from '@/composables/useAppUpdater'
 
 const route = useRoute()
 const router = useRouter()
 const store = useWallpaperStore()
+const updater = useAppUpdater({ checkOnStartup: true })
 const { copy, isSupported: clipboardSupported } = useClipboard({ legacy: true })
 
 initThemeMode()
@@ -61,7 +63,7 @@ function formatPin(pin: string) {
       <BottomDock v-if="route.name !== 'preview'" />
     </Transition>
 
-    <!-- Dynamic Island background progress toast (circular progress ring) -->
+    <!-- Dynamic Island background progress toast (hidden on Preview; shown inline in Apply button) -->
     <Transition
       enter-active-class="transition duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
       enter-from-class="scale-75 -translate-y-4 opacity-0"
@@ -71,7 +73,7 @@ function formatPin(pin: string) {
       leave-to-class="scale-75 -translate-y-4 opacity-0"
     >
       <div
-        v-if="store.progressToast"
+        v-if="store.progressToast && route.name !== 'preview'"
         role="status"
         class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-full border border-white/12 bg-[#0d0d0f] py-1.5 pr-4 pl-1.5 text-white shadow-[0_10px_30px_rgba(0,0,0,0.4)]"
         :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
@@ -114,6 +116,55 @@ function formatPin(pin: string) {
             {{ store.progressToast.stage }}
           </p>
         </div>
+      </div>
+    </Transition>
+
+    <!-- Dynamic Island auto-update ready toast -->
+    <Transition
+      enter-active-class="transition duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      enter-from-class="scale-75 -translate-y-4 opacity-0"
+      enter-to-class="scale-100 translate-y-0 opacity-100"
+      leave-active-class="transition duration-200 ease-in"
+      leave-from-class="scale-100 translate-y-0 opacity-100"
+      leave-to-class="scale-75 -translate-y-4 opacity-0"
+    >
+      <div
+        v-if="
+          updater.showToast.value &&
+          updater.isReadyToInstall.value &&
+          !(store.progressToast && route.name !== 'preview') &&
+          !store.syncToast &&
+          !store.pinToast
+        "
+        role="status"
+        class="fixed left-1/2 z-50 flex w-fit max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-full border border-white/12 bg-[#0d0d0f] py-1.5 pr-1.5 pl-4 text-white shadow-[0_10px_30px_rgba(0,0,0,0.4)]"
+        :style="{ top: 'calc(env(safe-area-inset-top, 0px) + var(--mf-titlebar-h) + 0.65rem)' }"
+      >
+        <div class="min-w-0">
+          <p class="truncate font-display text-xs font-semibold leading-tight text-white">
+            Update ready
+          </p>
+          <p class="mt-0.5 truncate text-[10px] font-medium text-white/60">
+            v{{ updater.version.value }} downloaded
+          </p>
+        </div>
+
+        <button
+          type="button"
+          class="shrink-0 cursor-pointer rounded-full px-2 py-1 text-[11px] font-medium text-white/60 transition-colors hover:text-white"
+          @click="updater.dismissToast()"
+        >
+          Later
+        </button>
+
+        <button
+          type="button"
+          :disabled="updater.isApplying.value"
+          class="shrink-0 cursor-pointer rounded-full bg-brand-blue px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+          @click="updater.applyUpdate()"
+        >
+          {{ updater.isApplying.value ? 'Applying...' : 'Apply' }}
+        </button>
       </div>
     </Transition>
 

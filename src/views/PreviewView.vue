@@ -29,6 +29,19 @@ watch(
   },
 )
 
+const activeProgress = computed(() => {
+  const prog = store.progressToast
+  if (!prog || !item.value) return null
+  return prog.title === item.value.title ? prog : null
+})
+
+const applyButtonLabel = computed(() => {
+  if (activeProgress.value) {
+    return `${activeProgress.value.stage} · ${activeProgress.value.progress}%`
+  }
+  return store.applying ? 'Applying...' : 'Set Wallpaper'
+})
+
 const displayPalette = computed<string[]>(() => {
   if (extractedPalette.value.length > 0) return extractedPalette.value
   return item.value?.palette ?? []
@@ -269,11 +282,19 @@ async function handleApply(target: string) {
         <div class="mt-5 flex items-center gap-2.5">
           <button
             type="button"
-            :disabled="store.applying"
-            class="h-12 flex-1 cursor-pointer rounded-full bg-accent text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+            :disabled="store.applying || Boolean(activeProgress)"
+            class="relative h-12 flex-1 cursor-pointer overflow-hidden rounded-full bg-accent text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-95"
             @click="toggleTargets"
           >
-            {{ store.applying ? 'Applying...' : 'Set Wallpaper' }}
+            <span
+              v-if="activeProgress"
+              aria-hidden="true"
+              class="absolute inset-y-0 left-0 bg-brand-blue transition-[width] duration-300 ease-out"
+              :style="{ width: `${Math.min(100, Math.max(4, activeProgress.progress))}%` }"
+            />
+            <span class="relative z-10 px-3" :class="activeProgress ? 'text-white' : ''">
+              {{ applyButtonLabel }}
+            </span>
           </button>
 
           <button

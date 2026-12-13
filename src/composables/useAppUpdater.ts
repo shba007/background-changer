@@ -1,63 +1,90 @@
 import { ref, onMounted } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
+import { isTauriRuntime } from '@/services/native'
+import { useWallpaperStore } from '@/stores/wallpaper'
+
+const PENDING_UPDATE_KEY = 'mframe-pending-update-version'
 
 export interface UseAppUpdaterOptions {
   checkOnStartup?: boolean
-  autoInstall?: boolean
 }
 
-export function useAppUpdater(
-  options: UseAppUpdaterOptions = { checkOnStartup: true, autoInstall: false },
-) {
+export function useAppUpdater(options: UseAppUpdaterOptions = { checkOnStartup: true }) {
+  const store = useWallpaperStore()
+  const pendingVersion = useLocalStorage<string | null>(PENDING_UPDATE_KEY, null)
+
   const isChecking = ref(false)
   const isDownloading = ref(false)
-  const updateAvailable = ref(false)
+  const isReadyToInstall = ref(false)
+  const isApplying = ref(false)
+  const showToast = ref(false)
   const progress = ref(0)
   const error = ref<string | null>(null)
   const pendingUpdate = ref<Update | null>(null)
   const version = ref<string | null>(null)
-  const releaseNotes = ref<string | null>(null)
 
-  const checkForUpdates = async () => {
+  const isDesktopNative = () =>
+    isTauriRuntime() &&
+    (store.platform === 'windows' || store.platform === 'macos' || store.platform === 'linux')
+
+  const applyUpdate = async () => {
+    if (!pendingUpdate.value || isApplying.value) return
+    isApplying.value = true
+    error.value = null
+
+    try {
+      await pendingUpdate.value.install()
+      pendingVersion.value = null
+      await relaunch()
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err)
+      isApplying.value = false
+    }
+  }
+
+  const dismissToast = () => {
+    // Keep pendingVersion stored so the next startup applies it automatically.
+    showToast.value = false
+  }
+
+  const checkAndAutoDownload = async () => {
+    if (!isDesktopNative() || isChecking.value || isDownloading.value) return
     isChecking.value = true
     error.value = null
 
     try {
       const update = await check()
 
-      if (update?.available) {
-        pendingUpdate.value = update
-        updateAvailable.value = true
-        version.value = update.version
-        releaseNotes.value = update.body ?? null
-
-        if (options.autoInstall) {
-          await downloadAndInstall()
-        }
-      } else {
-        updateAvailable.value = false
+      if (!update?.available) {
         pendingUpdate.value = null
+        pendingVersion.value = null
+        isReadyToInstall.value = false
+        showToast.value = false
+        return
       }
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : String(err)
-    } finally {
-      isChecking.value = false
-    }
-  }
 
-  const downloadAndInstall = async () => {
-    if (!pendingUpdate.value) return
+      pendingUpdate.value = update
+      version.value = update.version
 
-    isDownloading.value = true
-    error.value = null
-    progress.value = 0
+      // If the user ignored this update on a previous session, apply it before continuing.
+      if (pendingVersion.value === update.version) {
+        isApplying.value = true
+        await update.downloadAndInstall()
+        pendingVersion.value = null
+        await relaunch()
+        return
+      }
 
-    try {
+      // Otherwise silently download in the background, then prompt with Apply button.
+      isDownloading.value = true
+      progress.value = 0
+
       let downloaded = 0
       let contentLength = 0
 
-      await pendingUpdate.value.downloadAndInstall((event) => {
+      await update.download((event) => {
         switch (event.event) {
           case 'Started':
             contentLength = event.data.contentLength ?? 0
@@ -74,30 +101,34 @@ export function useAppUpdater(
         }
       })
 
-      // Restart application to apply changes
-      await relaunch()
+      pendingVersion.value = update.version
+      isReadyToInstall.value = true
+      showToast.value = true
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
     } finally {
+      isChecking.value = false
       isDownloading.value = false
     }
   }
 
   if (options.checkOnStartup) {
-    onMounted(async () => {
-      await checkForUpdates()
+    onMounted(() => {
+      void checkAndAutoDownload()
     })
   }
 
   return {
     isChecking,
     isDownloading,
-    updateAvailable,
+    isReadyToInstall,
+    isApplying,
+    showToast,
     progress,
     error,
     version,
-    releaseNotes,
-    checkForUpdates,
-    downloadAndInstall,
+    checkAndAutoDownload,
+    applyUpdate,
+    dismissToast,
   }
 }
