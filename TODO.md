@@ -18,3 +18,4 @@ Planned next tasks for future iterations.
 - Add a minimal search input (matching the flat editorial aesthetic) that ranks wallpapers by cosine similarity for natural-language queries (e.g., _"calm blue ocean at dusk"_, _"dark minimal architecture"_).
 
 - Fix screen flash in android
+- add auto update

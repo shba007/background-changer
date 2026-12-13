@@ -1,18 +1,18 @@
-# background-changer
+# mframe
 
 ## v0.1.2
 
-[compare changes](https://github.com/shba007/background-changer/compare/v0.1.1...v0.1.2)
+[compare changes](https://github.com/shba007/mframe/compare/v0.1.1...v0.1.2)
 
 ### 🚀 Enhancements
 
-- Refactored to vue + tauri setup ([efd355f](https://github.com/shba007/background-changer/commit/efd355f))
-- Add native Android wallpaper sync, TOTP pairing, custom titlebar, and smooth UI polish ([6fae090](https://github.com/shba007/background-changer/commit/6fae090))
+- Refactored to vue + tauri setup ([efd355f](https://github.com/shba007/mframe/commit/efd355f))
+- Add native Android wallpaper sync, TOTP pairing, custom titlebar, and smooth UI polish ([6fae090](https://github.com/shba007/mframe/commit/6fae090))
 
 ### 🏡 Chore
 
-- Update dependencies, improve Docker configuration, and modify Vite setup ([0cb5803](https://github.com/shba007/background-changer/commit/0cb5803))
-- Update dependencies and refactor TOTP handling ([090778f](https://github.com/shba007/background-changer/commit/090778f))
+- Update dependencies, improve Docker configuration, and modify Vite setup ([0cb5803](https://github.com/shba007/mframe/commit/0cb5803))
+- Update dependencies and refactor TOTP handling ([090778f](https://github.com/shba007/mframe/commit/090778f))
 
 ### ❤️ Contributors
 

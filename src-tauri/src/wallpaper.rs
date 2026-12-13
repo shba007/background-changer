@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
 use image::imageops::FilterType;
+use image::{ImageEncoder, ImageFormat};
 use tauri::{AppHandle, Emitter};
 
 use crate::models::WallpaperProgress;
@@ -18,9 +20,11 @@ fn emit_progress(app: Option<&AppHandle>, title: &str, stage: &str, progress: u8
     }
 }
 
-/// Downloads an image from `url` (if not already cached), smart-crops it for the
-/// current device orientation, caches it as a high-quality JPEG inside `cache_dir`,
-/// and returns the absolute file path.
+/// Downloads an image from `url` (if not already cached) and prepares it at full
+/// visual sharpness:
+/// - Desktop: stores the original full-resolution JPEG/PNG bytes directly (zero
+///   re-compression loss, instant) so Windows `DWPOS_FILL` renders natively at max sharpness.
+/// - Mobile: smart-crops at QHD+ resolution with `Lanczos3` and stores fast lossless PNG.
 pub async fn download_and_prepare(
     client: &reqwest::Client,
     url: &str,
@@ -42,14 +46,23 @@ pub async fn download_and_prepare(
     } else {
         safe_id
     };
-    let out_path = cache_dir.join(format!("{filename}.jpg"));
 
-    // Fast path: reuse cached prepared wallpaper immediately.
-    if let Ok(meta) = tokio::fs::metadata(&out_path).await
-        && meta.len() > 0
-    {
-        emit_progress(app, title, "Using cached image", 65);
-        return Ok(out_path);
+    let is_mobile = cfg!(target_os = "android") || cfg!(target_os = "ios");
+
+    // Fast path: reuse cached high-sharpness wallpaper immediately.
+    let candidates: &[&str] = if is_mobile {
+        &["-hq.png"]
+    } else {
+        &["-orig.png", "-orig.jpg", "-hq.png"]
+    };
+    for suffix in candidates {
+        let candidate = cache_dir.join(format!("{filename}{suffix}"));
+        if let Ok(meta) = tokio::fs::metadata(&candidate).await
+            && meta.len() > 0
+        {
+            emit_progress(app, title, "Using cached image", 65);
+            return Ok(candidate);
+        }
     }
 
     emit_progress(app, title, "Downloading image...", 20);
@@ -64,25 +77,53 @@ pub async fn download_and_prepare(
         .await
         .map_err(|e| format!("Failed to read wallpaper bytes: {e}"))?;
 
-    emit_progress(app, title, "Preparing for display...", 55);
+    // Desktop fast path: preserve original full-resolution JPEG/PNG verbatim.
+    if !is_mobile && let Ok(fmt) = image::guess_format(&bytes) {
+        let ext = match fmt {
+            ImageFormat::Png => Some("png"),
+            ImageFormat::Jpeg => Some("jpg"),
+            _ => None,
+        };
+        if let Some(ext) = ext {
+            let out_path = cache_dir.join(format!("{filename}-orig.{ext}"));
+            tokio::fs::write(&out_path, &bytes)
+                .await
+                .map_err(|e| format!("Failed to cache original wallpaper: {e}"))?;
+            emit_progress(app, title, "Ready to apply", 78);
+            return Ok(out_path);
+        }
+    }
+
+    emit_progress(app, title, "Preparing crisp image...", 55);
+    let out_path = cache_dir.join(format!("{filename}-hq.png"));
     let out_path_clone = out_path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let img = image::load_from_memory(&bytes)
             .map_err(|e| format!("Unsupported or corrupted image: {e}"))?;
 
-        let (target_w, target_h) = target_dimensions();
-        let cropped = img
-            .resize_to_fill(target_w, target_h, FilterType::Triangle)
-            .into_rgb8();
+        let final_img = if is_mobile {
+            let (target_w, target_h) = target_dimensions();
+            img.resize_to_fill(target_w, target_h, FilterType::Lanczos3)
+                .into_rgb8()
+        } else {
+            // Keep full original resolution on desktop when converting (e.g. WebP -> PNG).
+            img.into_rgb8()
+        };
 
-        // Save as high-quality JPEG: ~10x faster to encode and decode than PNG.
+        // Fast lossless PNG: preserves every pixel with zero JPEG blurring or chroma loss.
         let file = std::fs::File::create(&out_path_clone)
             .map_err(|e| format!("Failed to create cached wallpaper: {e}"))?;
-        let mut writer = std::io::BufWriter::new(file);
-        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, 92);
+        let writer = std::io::BufWriter::new(file);
+        let encoder =
+            PngEncoder::new_with_quality(writer, CompressionType::Fast, PngFilterType::NoFilter);
         encoder
-            .encode_image(&cropped)
-            .map_err(|e| format!("Failed to encode wallpaper JPEG: {e}"))?;
+            .write_image(
+                final_img.as_raw(),
+                final_img.width(),
+                final_img.height(),
+                image::ExtendedColorType::Rgb8,
+            )
+            .map_err(|e| format!("Failed to encode wallpaper PNG: {e}"))?;
         Ok(())
     })
     .await
@@ -94,11 +135,10 @@ pub async fn download_and_prepare(
 
 fn target_dimensions() -> (u32, u32) {
     if cfg!(target_os = "android") || cfg!(target_os = "ios") {
-        // Portrait 9:19.5 target for modern mobile displays.
-        (1080, 2340)
+        // High-DPI portrait target for modern mobile displays.
+        (1440, 3120)
     } else {
-        // Landscape 16:9 target for desktop displays.
-        (2560, 1440)
+        (3840, 2160)
     }
 }
 
