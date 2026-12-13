@@ -1,5 +1,17 @@
 # mframe
 
+## v0.1.6
+
+[compare changes](https://github.com/shba007/mframe/compare/v0.1.5...v0.1.6)
+
+### 🚀 Enhancements
+
+- Enhance wallpaper handling with improved image processing and Windows registry settings ([e67d4b8](https://github.com/shba007/mframe/commit/e67d4b8))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.5
 
 [compare changes](https://github.com/shba007/mframe/compare/v0.1.4...v0.1.5)
