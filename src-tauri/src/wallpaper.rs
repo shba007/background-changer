@@ -401,7 +401,7 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
         let opts = env
             .new_object(&opts_cls, jni_sig!("()V"), &[])
             .map_err(|e| JniMsg(format!("BitmapFactory.Options init failed: {e}")))?;
-        let _ = env.set_field(&opts, jni_str!("inScaled"), jni_str!("Z"), JValue::Bool(false));
+        let _ = env.set_field(&opts, jni_str!("inScaled"), jni_sig!("Z"), JValue::Bool(false));
 
         let argb_8888 = env
             .get_static_field(
@@ -414,7 +414,7 @@ fn apply_android(path: &Path, target: &str) -> Result<String, String> {
             let _ = env.set_field(
                 &opts,
                 jni_str!("inPreferredConfig"),
-                jni_str!("Landroid/graphics/Bitmap$Config;"),
+                jni_sig!("Landroid/graphics/Bitmap$Config;"),
                 JValue::Object(&cfg),
             );
         }
@@ -511,12 +511,12 @@ fn query_android_screen_size(env: &mut jni::Env<'_>, context: &jni::objects::JOb
                 &[jni::objects::JValue::Object(&dm)],
             );
             let w = env
-                .get_field(&dm, jni_str!("widthPixels"), jni_str!("I"))
+                .get_field(&dm, jni_str!("widthPixels"), jni_sig!("I"))
                 .ok()
                 .and_then(|v| v.i().ok())
                 .unwrap_or(0);
             let h = env
-                .get_field(&dm, jni_str!("heightPixels"), jni_str!("I"))
+                .get_field(&dm, jni_str!("heightPixels"), jni_sig!("I"))
                 .ok()
                 .and_then(|v| v.i().ok())
                 .unwrap_or(0);
