@@ -1,5 +1,17 @@
 # mframe
 
+## v0.1.7
+
+[compare changes](https://github.com/shba007/mframe/compare/v0.1.6...v0.1.7)
+
+### 🩹 Fixes
+
+- **android:** Correct JNI signature usage in apply_android and query_android_screen_size functions ([79bd5e5](https://github.com/shba007/mframe/commit/79bd5e5))
+
+### ❤️ Contributors
+
+- Shirsendu Bairagi ([@shba007](https://github.com/shba007))
+
 ## v0.1.6
 
 [compare changes](https://github.com/shba007/mframe/compare/v0.1.5...v0.1.6)
