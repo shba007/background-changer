@@ -1,56 +1,56 @@
-﻿{
-    "$schema":  "../node_modules/@tauri-apps/cli/config.schema.json",
-    "productName":  "MFrame",
-    "version":  "../package.json",
-    "identifier":  "com.modesthumanbrands.mframe",
-    "build":  {
-                  "frontendDist":  "../dist",
-                  "devUrl":  "http://localhost:5173",
-                  "beforeDevCommand":  "vp dev",
-                  "beforeBuildCommand":  "vp build"
-              },
-    "app":  {
-                "windows":  [
-                                {
-                                    "label":  "main",
-                                    "visible":  true,
-                                    "url":  "/",
-                                    "title":  "MFrame",
-                                    "width":  1280,
-                                    "height":  720,
-                                    "minWidth":  360,
-                                    "minHeight":  480,
-                                    "center":  true,
-                                    "resizable":  true,
-                                    "decorations":  false,
-                                    "fullscreen":  false
-                                }
-                            ],
-                "security":  {
-                                 "csp":  null
-                             }
-            },
-    "bundle":  {
-                   "active":  true,
-                   "targets":  "all",
-                   "icon":  [
-                                "icons/32x32.png",
-                                "icons/128x128.png",
-                                "icons/128x128@2x.png",
-                                "icons/icon.icns",
-                                "icons/icon.ico"
-                            ],
-                   "android":  {
-                                   "debugApplicationIdSuffix":  ".debug"
-                               },
-                   "createUpdaterArtifacts":  true
-               },
-    "plugins":  {
-                    "updater":  {
-                                    "pubkey":  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg1QjI3QUEyMDlCNjNDNTUKUldSVlBMWUpvbnF5aFk3elpHRXhkenpvU0Q2bktyZmFZazVWNkh6dC9iK2Jna3FWRTVhT1hESzYK",
-                                    "endpoints":  [
-                                                      "https://github.com/shba007/mframe/releases/latest/download/latest.json"
-                                                  ]
-                                }
-                }
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "MFrame",
+  "version": "../package.json",
+  "identifier": "com.modesthumanbrands.mframe",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "vp dev",
+    "beforeBuildCommand": "vp build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "visible": true,
+        "url": "/",
+        "title": "MFrame",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 360,
+        "minHeight": 480,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "android": {
+      "debugApplicationIdSuffix": ".debug"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg1QjI3QUEyMDlCNjNDNTUKUldSVlBMWUpvbnF5aFk3elpHRXhkenpvU0Q2bktyZmFZazVWNkh6dC9iK2Jna3FWRTVhT1hESzYK",
+      "endpoints": [
+        "https://github.com/shba007/mframe/releases/latest/download/latest.json"
+      ]
+    }
+  }
 }
